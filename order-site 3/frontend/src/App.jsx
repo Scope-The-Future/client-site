@@ -25,6 +25,7 @@ export default function App() {
   const [category,setCategory]=useState('all'), [query,setQuery]=useState(''), [view,setView]=useState('menu');
   const [cart,setCart]=useState({}), [cartOpen,setCartOpen]=useState(false), [selected,setSelected]=useState(null);
   const [favorites,setFavorites]=useState([]), [toast,setToast]=useState(''), [orderFilter,setOrderFilter]=useState('all');
+  const [loginOpen,setLoginOpen]=useState(false), [loginName,setLoginName]=useState(''), [password,setPassword]=useState(''), [loginError,setLoginError]=useState(''), [loggingIn,setLoggingIn]=useState(false), [authenticated,setAuthenticated]=useState(Boolean(sessionStorage.getItem('access_token')));
   const [ordersError,setOrdersError]=useState(''), [ordersLoading,setOrdersLoading]=useState(false), [submitting,setSubmitting]=useState(false);
   const toastTimer=useRef(null), pendingOrder=useRef(null);
   useEffect(()=>{
@@ -65,7 +66,7 @@ export default function App() {
   function add(item){pendingOrder.current=null;setCart(previous=>({...previous,[item.id]:Math.min(20,(previous[item.id]||0)+1)}));notify(`${item.name} в корзине`);}
   function favorite(id){setFavorites(old=>old.includes(id)?old.filter(x=>x!==id):[...old,id]);}
   async function checkout(){if(!count)return;
-    if(!sessionStorage.getItem('access_token')){notify('Для оформления заказа необходима авторизация');return;}
+    if(!sessionStorage.getItem('access_token')){setLoginOpen(true);return;}
     if(submitting)return;
     const key=pendingOrder.current||crypto.randomUUID();pendingOrder.current=key;setSubmitting(true);
     try {
@@ -74,11 +75,19 @@ export default function App() {
       const order=adaptOrder(await response.json());pendingOrder.current=null;setOrders(old=>[order,...old]);setCart({});setCartOpen(false);setView('orders');setOrderFilter('all');notify('Заказ создан');
     }catch(error){notify(error.message);}finally{setSubmitting(false);}
   }
+  async function signIn(event){
+    event.preventDefault();setLoggingIn(true);setLoginError('');
+    try {const response=await fetch('/api/site/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:loginName,password})});
+      const data=await response.json();if(!response.ok)throw new Error(data.detail||data.message||'Не удалось войти');
+      sessionStorage.setItem('access_token',data.access_token);setAuthenticated(true);setPassword('');setLoginOpen(false);setAttempt(a=>a+1);
+    } catch(error){setLoginError(error.message);}finally{setLoggingIn(false);}
+  }
+  function signOut(){sessionStorage.removeItem('access_token');setAuthenticated(false);setOrders([]);setAttempt(a=>a+1);notify('Вы вышли из аккаунта');}
   function repeat(order){pendingOrder.current=null;const next={};for(const line of order.items){if(products.some(p=>p.id===line.product_id))next[line.product_id]=Math.min(20,line.quantity);}setCart(next);setCartOpen(true);}
   const history=orders.filter(order=>orderFilter==='all'||(orderFilter==='active'?!finished(order.status):finished(order.status)));
   function basket(){return <><div className="basket-subtitle"><span className="tiny-dot"/> Ресторан</div>{cartItems.length?<><div className="basket-lines">{cartItems.map(p=><div className="basket-line" key={p.id}><img src={image(p)} alt=""/><div><strong>{p.name}</strong><span>{money(p.price)}</span><Quantity name={p.name} value={cart[p.id]} onChange={v=>quantity(p.id,v)}/></div><button className="remove" aria-label={`Удалить ${p.name}`} onClick={()=>quantity(p.id,0)}><X size={15}/></button></div>)}</div><div className="basket-total"><span>Итого</span><strong>{money(total)}</strong></div><button className="primary full" onClick={checkout} disabled={submitting||!catalog?.acceptsOrders}>{submitting?'Отправляем…':catalog?.acceptsOrders?'Оформить заказ':'Заказы временно недоступны'} <ChevronRight size={18}/></button><p className="fine">Заказ будет передан в сервис заказов.</p></>:<div className="empty-cart"><div className="empty-bag"><ShoppingBag size={36} strokeWidth={1.3}/></div><h3>Здесь будет вкусно</h3><p>Добавьте что-нибудь из меню.<br/>Выберите блюда из меню.</p></div>}</>;}
   return <div className="app-shell">
-    <header className="topbar"><a className="brand" href="#menu" onClick={e=>{e.preventDefault();setView('menu');}} aria-label="Есть! — меню"><span className="brand-symbol"><UtensilsCrossed size={24}/></span>есть<span className="brand-dot">!</span></a><span className="brand-caption">хороший повод поесть</span><nav className="topnav" aria-label="Основная навигация"><button className={view==='menu'?'active':''} onClick={()=>setView('menu')}>Меню</button><button className={view==='orders'?'active':''} onClick={()=>setView('orders')}>Мои заказы</button></nav><span className="demo-chip">Меню</span><button className="header-cart" onClick={()=>setCartOpen(true)} aria-label={`Корзина, товаров: ${count}`}><ShoppingBag size={19}/><span>{count?money(total):'Корзина'}</span><b>{count}</b></button></header>
+    <header className="topbar"><a className="brand" href="#menu" onClick={e=>{e.preventDefault();setView('menu');}} aria-label="Есть! — меню"><span className="brand-symbol"><UtensilsCrossed size={24}/></span>есть<span className="brand-dot">!</span></a><span className="brand-caption">хороший повод поесть</span><nav className="topnav" aria-label="Основная навигация"><button className={view==='menu'?'active':''} onClick={()=>setView('menu')}>Меню</button><button className={view==='orders'?'active':''} onClick={()=>setView('orders')}>Мои заказы</button></nav><button className="secondary" onClick={()=>authenticated?signOut():setLoginOpen(true)}>{authenticated?'Выйти':'Войти'}</button><button className="header-cart" onClick={()=>setCartOpen(true)} aria-label={`Корзина, товаров: ${count}`}><ShoppingBag size={19}/><span>{count?money(total):'Корзина'}</span><b>{count}</b></button></header>
     <div className="location-bar"><MapPin size={16}/><span>Ресторан</span><span className="divider"/>Самовывоз <span className="location-note">Адрес и способ получения уточняются</span></div>
     <main className="page"><div className="content">
       {view==='menu'?<>
@@ -92,6 +101,7 @@ export default function App() {
       <footer className="footer"><span className="footer-brand">есть!</span><p>Еда, которая делает день.</p><small>Меню и заказы</small></footer>
     </div><aside className="basket"><div className="basket-heading"><h2>Мой заказ</h2><span>{count}</span></div>{basket()}<div className="basket-tip"><span>✳</span><p>Маленький перерыв.<br/><strong>Большое удовольствие.</strong></p></div></aside></main>
     <nav className="mobile-nav" aria-label="Навигация на телефоне"><button className={view==='menu'?'active':''} onClick={()=>setView('menu')}><MenuIcon size={22}/>Меню</button><button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><ReceiptText size={22}/>Заказы</button><button onClick={()=>setCartOpen(true)}><span className="mobile-cart-icon"><ShoppingBag size={22}/>{count>0&&<b>{count}</b>}</span>Корзина</button></nav>
+    {loginOpen&&<Dialog title="Вход в аккаунт" onClose={()=>{setLoginOpen(false);setPassword('');setLoginError('');}}><form onSubmit={signIn} className="login-form"><label>Логин<input autoComplete="username" required value={loginName} onChange={e=>setLoginName(e.target.value)}/></label><label>Пароль<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>{loginError&&<p role="alert">{loginError}</p>}<button className="primary full" disabled={loggingIn}>{loggingIn?'Входим…':'Войти'}</button><p className="fine">Вход для существующих клиентских аккаунтов.</p></form></Dialog>}
     {cartOpen&&<Dialog title="Мой заказ" onClose={()=>setCartOpen(false)} className="cart-dialog">{basket()}</Dialog>}
     {selected&&<Dialog title={selected.name} onClose={()=>setSelected(null)} className="detail-dialog"><div className={`detail-image ${selected.image}`}><img src={image(selected)} alt={selected.name}/></div><span className="weight">{selected.weight}</span><p className="detail-description">{selected.description}</p><p className="fine">Состав и сведения об аллергенах уточняйте в ресторане.</p><button className="primary full" onClick={()=>{add(selected);setSelected(null);}}>Добавить в корзину <strong>{money(selected.price)}</strong></button></Dialog>}
     <div className={`toast ${toast?'visible':''}`} role="status" aria-live="polite">{toast&&<><Check size={18}/>{toast}</>}</div>

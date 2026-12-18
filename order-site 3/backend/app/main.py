@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 app = FastAPI(title='Client site API')
 MENU_URL = os.getenv('MENU_SERVICE_URL', 'http://restaurant-menu-service:8000').rstrip('/')
+IDENTITY_URL = os.getenv('IDENTITY_SERVICE_URL', 'http://identity-service:8000').rstrip('/')
 ORDER_URL = os.getenv('ORDER_SERVICE_URL', 'http://order-service:8000').rstrip('/')
 INTERNAL_TOKEN = os.getenv('GATEWAY_INTERNAL_TOKEN', '')
 POINT_ID = os.getenv('POINT_ID', '')
@@ -60,3 +61,9 @@ async def orders(request: Request, authorization: str = Header(default=''),
         payload['point_id'] = point_id()
         kwargs['json'] = payload
     return await request_service(request.method, f'{ORDER_URL}/api/v1/orders', headers=headers, **kwargs)
+
+
+@app.post('/api/site/login')
+async def login(request: Request):
+    payload = await request.json()
+    return await request_service('POST', f'{IDENTITY_URL}/api/v1/customer/login', json=payload)
