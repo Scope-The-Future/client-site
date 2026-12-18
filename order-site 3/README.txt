@@ -1,25 +1,10 @@
-Сайт меню и заказов — React + FastAPI
+Сайт подключается к сервисам cloud-platform через FastAPI-посредник и nginx из infra.
+Для развёртывания нужны ветки order-service и restaurant-menu-service из PR #14 и #20 cloud-platform, а также ветка подключения в infra.
 
-frontend/ — интерфейс, стили и иллюстрации.
-backend/ — демонстрационные меню и заказы.
+Переменные FastAPI:
+POINT_ID — UUID ресторана, который уже прислал меню.
+GATEWAY_INTERNAL_TOKEN — внутренний токен сервисов; хранить только на сервере.
+MENU_SERVICE_URL — адрес restaurant-menu-service, по умолчанию http://restaurant-menu-service:8000.
+ORDER_SERVICE_URL — адрес order-service, по умолчанию http://order-service:8000.
 
-Запуск backend (Python 3.11+), первый терминал:
-  cd backend
-  python -m venv .venv
-  source .venv/bin/activate
-  python -m pip install -r requirements.txt
-  uvicorn app.main:app --host 127.0.0.1 --port 8001
-
-На Windows вместо source выполнить: .venv\Scripts\activate
-
-Запуск frontend (Node.js 22+), второй терминал:
-  cd frontend
-  npm install
-  npm run dev
-
-Открыть http://localhost:5173
-
-Vite передаёт запросы /api/demo в FastAPI на порту 8001.
-Данные демонстрационные. Оплаты и отправки на кухню нет.
-Корзина и новые демо-заказы сбрасываются при обновлении страницы.
-Сборки и проверки не запускались.
+Пользовательские заказы требуют JWT от identity-service. До появления формы входа токен должен быть записан приложением авторизации в sessionStorage браузера под ключом access_token. Без токена меню отображается, оформление заказа недоступно. Успешное создание заказа не означает оплату или передачу на кухню.
