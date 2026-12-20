@@ -35,7 +35,7 @@ export default function App() {
       const response=await fetch('/api/site/menu',{signal:controller.signal});
       if(!response.ok)throw new Error('API unavailable');
       const menu=await response.json();
-      const products=(menu.items||[]).filter(p=>p.is_available!==false && p.can_deliver!==false && !p.stop_list).map(p=>({id:p.dish_id,name:p.name||p.title||'Блюдо',description:p.description||'',price:Number(p.base_price??p.price??0),category_id:String(p.category_id||p.category?.id||p.category||'other'),category_name:p.category_name||p.category?.name||((typeof p.category==='string')?p.category:'')||'Другое',image_url:p.image_url,weight:p.weight||''}));
+      const products=(menu.items||[]).filter(p=>p.is_available!==false && p.can_deliver!==false && !p.stop_list).map(p=>({id:p.dish_id,name:p.name||p.title||'Блюдо',description:p.description||'',price:Number(p.local_price??p.base_price??p.price??0),category_id:String(p.category_id||p.categoryId||p.category?.id||(typeof p.category==='string'?p.category:'other')),category_name:p.category_name||p.categoryName||p.category?.name||((typeof p.category==='string')?p.category:'')||'Другое',image_url:p.image_url,weight:p.weight||''}));
       const categories=[...new Map(products.map(p=>[p.category_id,{id:p.category_id,name:p.category_name}])).values()];
       if(!cancelled)setCatalog({products,categories,acceptsOrders:menu.accepts_online_orders!==false});
 
@@ -50,7 +50,7 @@ export default function App() {
     const controller=new AbortController();setOrdersLoading(true);setOrdersError('');
     async function loadOrders(){try{
       const response=await fetch('/api/site/orders',{signal:controller.signal,headers:authHeaders()});
-      if(!response.ok)throw new Error(response.status===401?'Сессия истекла. Войдите в аккаунт заново.':'Не удалось загрузить заказы.');
+      if(!response.ok){if(response.status===401){sessionStorage.removeItem('access_token');setAuthenticated(false);}throw new Error(response.status===401?'Сессия истекла. Войдите в аккаунт заново.':'Не удалось загрузить заказы.');}
       const data=await response.json();setOrders((data.orders||[]).map(adaptOrder));
     }catch(error){if(error.name!=='AbortError')setOrdersError(error.message);}finally{if(!controller.signal.aborted)setOrdersLoading(false);}}
     loadOrders();return ()=>controller.abort();
@@ -71,7 +71,7 @@ export default function App() {
     const key=pendingOrder.current||crypto.randomUUID();pendingOrder.current=key;setSubmitting(true);
     try {
       const response=await fetch('/api/site/orders',{method:'POST',headers:{...authHeaders(),'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({items:cartItems.map(p=>({dish_id:p.id,quantity:cart[p.id]}))})});
-      if(!response.ok){const data=await response.json();throw new Error(data.message||data.detail||'Не удалось создать заказ');}
+      if(!response.ok){const data=await response.json();if(response.status===401){sessionStorage.removeItem('access_token');setAuthenticated(false);setLoginOpen(true);}throw new Error(data.message||data.detail||'Не удалось создать заказ');}
       const order=adaptOrder(await response.json());pendingOrder.current=null;setOrders(old=>[order,...old]);setCart({});setCartOpen(false);setView('orders');setOrderFilter('all');notify('Заказ создан');
     }catch(error){notify(error.message);}finally{setSubmitting(false);}
   }
