@@ -16,9 +16,9 @@ GATEWAY_URL = os.getenv('GATEWAY_URL', 'http://gateway-ws:8080').rstrip('/')
 INTERNAL_TOKEN = os.getenv('GATEWAY_INTERNAL_TOKEN', '')
 
 
-async def request_service(method, url, **kwargs):
+async def request_service(method, url, *, timeout=10, **kwargs):
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.request(method, url, **kwargs)
         try:
             data = response.json()
@@ -179,4 +179,4 @@ async def book_table(point_id: UUID, table_number: str, request: Request, author
     except ValueError:
         raise HTTPException(400, 'Не указан идентификатор операции')
     from urllib.parse import quote
-    return await request_service('POST', f'{BOOKING_URL}/api/v1/points/{point_id}/tables/{quote(table_number, safe="")}/reservations', headers={'Authorization': authorization, 'Idempotency-Key': idempotency_key}, json=await request.json())
+    return await request_service('POST', f'{BOOKING_URL}/api/v1/points/{point_id}/tables/{quote(table_number, safe="")}/reservations', timeout=20, headers={'Authorization': authorization, 'Idempotency-Key': idempotency_key}, json=await request.json())
