@@ -38,12 +38,12 @@ async def points():
         raise HTTPException(503, 'Не настроен GATEWAY_INTERNAL_TOKEN')
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(f'{GATEWAY_URL}/internal/connections', headers={'X-Internal-Token': INTERNAL_TOKEN})
+            response = await client.get(f'{GATEWAY_URL}/api/v1/points', headers={'X-Internal-Token': INTERNAL_TOKEN})
             response.raise_for_status()
-            ids = [str(UUID(value)) for value in response.json()['points']]
+            items = [{'id': str(UUID(value['id'])), 'is_online': bool(value['is_online'])} for value in response.json()['points']]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(503, 'Не удалось получить список ресторанов')
-    return {'points': [{'id': value} for value in ids]}
+    return {'points': items}
 
 
 @app.get('/api/site/menu')
@@ -53,6 +53,19 @@ async def menu(point_id: UUID):
     headers = {'X-Internal-Token': INTERNAL_TOKEN}
     try:
         async with httpx.AsyncClient(timeout=15) as client:
+            listing = await client.get(f'{GATEWAY_URL}/api/v1/points', headers=headers)
+            listing.raise_for_status()
+            point = next((p for p in listing.json()['points'] if p['id'] == str(point_id)), None)
+            if point is None:
+                raise HTTPException(404, 'Ресторан не найден')
+            if not point['is_online']:
+                cached = await client.get(f'{MENU_URL}/api/v1/points/{point_id}/menu', headers=headers)
+                if cached.status_code == 200:
+                    data = cached.json()
+                    data['accepts_online_orders'] = False
+                    data['offline'] = True
+                    return JSONResponse(content=data)
+                raise HTTPException(503, 'Ресторан не в сети, меню недоступно')
             live = await client.get(f'{GATEWAY_URL}/internal/v1/points/{point_id}/menu', headers=headers)
             if live.status_code != 200:
                 return JSONResponse(status_code=live.status_code, content={'detail': 'Меню ресторана временно недоступно'})
