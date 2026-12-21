@@ -58,12 +58,17 @@ export default function App() {
     if(view!=='orders')return;
     if(!sessionStorage.getItem('access_token')){setOrders([]);setOrdersError('Войдите в аккаунт, чтобы увидеть свои заказы.');return;}
     const controller=new AbortController();setOrdersLoading(true);setOrdersError('');
-    async function loadOrders(){try{
+    async function loadOrders(quiet){try{
       const response=await fetch('/api/site/orders',{signal:controller.signal,headers:authHeaders()});
       if(!response.ok){if(response.status===401){sessionStorage.removeItem('access_token');setAuthenticated(false);}throw new Error(response.status===401?'Сессия истекла. Войдите в аккаунт заново.':'Не удалось загрузить заказы.');}
       const data=await response.json();setOrders((data.orders||[]).map(adaptOrder));
-    }catch(error){if(error.name!=='AbortError')setOrdersError(error.message);}finally{if(!controller.signal.aborted)setOrdersLoading(false);}}
-    loadOrders();return ()=>controller.abort();
+    }catch(error){if(error.name!=='AbortError'&&!quiet)setOrdersError(error.message);}finally{if(!controller.signal.aborted&&!quiet)setOrdersLoading(false);}}
+    loadOrders(false);
+    // Живой статус заказа: статус меняется на точке (готовится/готов/выдан) и приходит
+    // в order-service через события точки. Без опроса он виден только после ручного
+    // «Обновить» или повторного захода в раздел. Тихий опрос — без спиннера и ошибок.
+    const poll=setInterval(()=>{if(!controller.signal.aborted)loadOrders(true);},10000);
+    return ()=>{controller.abort();clearInterval(poll);};
   },[view,attempt]);
   useEffect(()=>()=>clearTimeout(toastTimer.current),[]);
   function notify(message){setToast(message);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3500);}
