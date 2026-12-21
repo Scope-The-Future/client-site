@@ -10,6 +10,7 @@ app = FastAPI(title='Client site API')
 MENU_URL = os.getenv('MENU_SERVICE_URL', 'http://restaurant-menu-service:8000').rstrip('/')
 IDENTITY_URL = os.getenv('IDENTITY_SERVICE_URL', 'http://identity-service:8000').rstrip('/')
 ORDER_URL = os.getenv('ORDER_SERVICE_URL', 'http://order-service:8000').rstrip('/')
+BOOKING_URL = os.getenv('BOOKING_SERVICE_URL', 'http://booking-service:8000').rstrip('/')
 GATEWAY_URL = os.getenv('GATEWAY_URL', 'http://gateway-ws:8080').rstrip('/')
 INTERNAL_TOKEN = os.getenv('GATEWAY_INTERNAL_TOKEN', '')
 
@@ -112,3 +113,27 @@ async def login(request: Request):
 async def register(request: Request):
     payload = await request.json()
     return await request_service('POST', f'{IDENTITY_URL}/api/v1/customer/register', json=payload)
+
+
+@app.get('/api/site/points/{point_id}/tables')
+async def booking_tables(point_id: UUID):
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(f'{BOOKING_URL}/api/v1/points/{point_id}/tables')
+            if response.status_code != 200:
+                return JSONResponse(status_code=response.status_code, content={'detail': 'Не удалось получить столы'})
+            return [{'table_number': t['table_number'], 'capacity': t['capacity']} for t in response.json()]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise HTTPException(503, 'Сервис бронирования временно недоступен')
+
+
+@app.post('/api/site/points/{point_id}/tables/{table_number}/reservations')
+async def book_table(point_id: UUID, table_number: str, request: Request, authorization: str = Header(default=''), idempotency_key: str = Header(default='')):
+    if not authorization.startswith('Bearer '):
+        raise HTTPException(401, 'Для бронирования необходимо войти')
+    try:
+        UUID(idempotency_key)
+    except ValueError:
+        raise HTTPException(400, 'Не указан идентификатор операции')
+    from urllib.parse import quote
+    return await request_service('POST', f'{BOOKING_URL}/api/v1/points/{point_id}/tables/{quote(table_number, safe="")}/reservations', headers={'Authorization': authorization, 'Idempotency-Key': idempotency_key}, json=await request.json())
