@@ -1,5 +1,6 @@
 import os
 import asyncio
+import time
 from uuid import UUID
 
 import httpx
@@ -117,12 +118,21 @@ async def register(request: Request):
 
 @app.get('/api/site/points/{point_id}/tables')
 async def booking_tables(point_id: UUID):
+    if not INTERNAL_TOKEN:
+        raise HTTPException(503, 'Сервис бронирования не настроен')
+    headers = {'X-Internal-Token': INTERNAL_TOKEN}
+    now = int(time.time() * 1000)
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(f'{BOOKING_URL}/api/v1/points/{point_id}/tables')
+        async with httpx.AsyncClient(timeout=15) as client:
+            live = await client.get(f'{GATEWAY_URL}/internal/v1/points/{point_id}/tables/availability',
+                                    params={'from_unix_ms': now, 'to_unix_ms': now + 7200000, 'guest_count': 0}, headers=headers)
+            if live.status_code != 200:
+                raise HTTPException(503, 'Ресторан не в сети или столы недоступны')
+            tables = [{'number': str(t['table_number']), 'capacity': int(t['capacity'])} for t in live.json()['tables']]
+            response = await client.put(f'{BOOKING_URL}/internal/v1/points/{point_id}/tables', headers=headers, json={'tables': tables})
             if response.status_code != 200:
-                return JSONResponse(status_code=response.status_code, content={'detail': 'Не удалось получить столы'})
-            return [{'table_number': t['table_number'], 'capacity': t['capacity']} for t in response.json()]
+                raise HTTPException(503, 'Не удалось синхронизировать столы')
+            return [{'table_number': t['number'], 'capacity': t['capacity']} for t in tables]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(503, 'Сервис бронирования временно недоступен')
 
