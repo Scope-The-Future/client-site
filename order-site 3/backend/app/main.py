@@ -70,3 +70,9 @@ async def orders(request: Request, authorization: str = Header(default=''),
 async def login(request: Request):
     payload = await request.json()
     return await request_service('POST', f'{IDENTITY_URL}/api/v1/customer/login', json=payload)
+
+
+@app.post('/api/site/register')
+async def register(request: Request):
+    payload = await request.json()
+    return await request_service('POST', f'{IDENTITY_URL}/api/v1/customer/register', json=payload)
