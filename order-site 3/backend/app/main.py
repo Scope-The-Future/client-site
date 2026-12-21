@@ -104,6 +104,46 @@ async def orders(request: Request, authorization: str = Header(default=''),
     return await request_service(request.method, f'{ORDER_URL}/api/v1/orders', headers=headers, **kwargs)
 
 
+@app.post('/api/site/orders/{order_id}/pay')
+async def pay_order(order_id: UUID, authorization: str = Header(default='')):
+    if not authorization.startswith('Bearer '):
+        raise HTTPException(401, 'Для оплаты необходима авторизация')
+    if os.getenv('DEMO_PAYMENT_ENABLED', '1') == '0':
+        raise HTTPException(404, 'Демо-оплата отключена')
+    if not INTERNAL_TOKEN:
+        raise HTTPException(503, 'Не настроен GATEWAY_INTERNAL_TOKEN')
+    headers = {'Authorization': authorization}
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            started = await client.post(f'{ORDER_URL}/api/v1/orders/{order_id}/pay', headers=headers)
+            if started.status_code != 200:
+                return JSONResponse(status_code=started.status_code, content=started.json())
+            payment = started.json()
+            transaction_id = payment.get('transaction_id')
+            if not transaction_id:
+                raise ValueError('Invalid payment payload')
+            event = await client.post(
+                f'{ORDER_URL}/internal/v1/payment-events',
+                headers={'X-Internal-Token': INTERNAL_TOKEN},
+                json={
+                    'message_id': f'site-fake-payment:{order_id}:{transaction_id}',
+                    'order_id': str(order_id),
+                    'event_type': 'payment.succeeded',
+                    'transaction_id': str(transaction_id),
+                },
+            )
+            if event.status_code != 200:
+                return JSONResponse(status_code=event.status_code, content=event.json())
+            order = await client.get(f'{ORDER_URL}/api/v1/orders/{order_id}', headers=headers)
+            if order.status_code != 200:
+                return JSONResponse(status_code=order.status_code, content=order.json())
+            return JSONResponse(content=order.json())
+    except httpx.RequestError:
+        raise HTTPException(503, 'Сервис временно недоступен')
+    except ValueError:
+        raise HTTPException(502, 'Сервис вернул неверный ответ')
+
+
 @app.post('/api/site/login')
 async def login(request: Request):
     payload = await request.json()
