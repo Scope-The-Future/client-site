@@ -10,14 +10,6 @@ MENU_URL = os.getenv('MENU_SERVICE_URL', 'http://restaurant-menu-service:8000').
 IDENTITY_URL = os.getenv('IDENTITY_SERVICE_URL', 'http://identity-service:8000').rstrip('/')
 ORDER_URL = os.getenv('ORDER_SERVICE_URL', 'http://order-service:8000').rstrip('/')
 INTERNAL_TOKEN = os.getenv('GATEWAY_INTERNAL_TOKEN', '')
-POINT_ID = os.getenv('POINT_ID', '')
-
-
-def point_id():
-    try:
-        return str(UUID(POINT_ID))
-    except ValueError:
-        raise HTTPException(503, 'Укажите POINT_ID ресторана в настройках сервера')
 
 
 async def request_service(method, url, **kwargs):
@@ -38,11 +30,19 @@ def health():
     return {'status': 'ok'}
 
 
-@app.get('/api/site/menu')
-async def menu():
+@app.get('/api/site/points')
+async def points():
     if not INTERNAL_TOKEN:
         raise HTTPException(503, 'Не настроен GATEWAY_INTERNAL_TOKEN')
-    return await request_service('GET', f'{MENU_URL}/api/v1/points/{point_id()}/menu',
+    return await request_service('GET', f'{MENU_URL}/api/v1/points',
+                                 headers={'X-Internal-Token': INTERNAL_TOKEN})
+
+
+@app.get('/api/site/menu')
+async def menu(point_id: UUID):
+    if not INTERNAL_TOKEN:
+        raise HTTPException(503, 'Не настроен GATEWAY_INTERNAL_TOKEN')
+    return await request_service('GET', f'{MENU_URL}/api/v1/points/{point_id}/menu',
                                  headers={'X-Internal-Token': INTERNAL_TOKEN})
 
 
@@ -58,7 +58,10 @@ async def orders(request: Request, authorization: str = Header(default=''),
             raise HTTPException(400, 'Не указан Idempotency-Key')
         headers['Idempotency-Key'] = idempotency_key
         payload = await request.json()
-        payload['point_id'] = point_id()
+        try:
+            payload['point_id'] = str(UUID(str(payload.get('point_id', ''))))
+        except (ValueError, AttributeError):
+            raise HTTPException(400, 'Выберите ресторан')
         kwargs['json'] = payload
     return await request_service(request.method, f'{ORDER_URL}/api/v1/orders', headers=headers, **kwargs)
 
