@@ -116,6 +116,36 @@ async def register(request: Request):
     return await request_service('POST', f'{IDENTITY_URL}/api/v1/customer/register', json=payload)
 
 
+def parse_tables(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get('tables'), list):
+        raise ValueError('Invalid tables payload')
+    tables = []
+    seen = set()
+    for raw in payload['tables']:
+        if not isinstance(raw, dict):
+            continue
+        number = raw.get('table_number')
+        if number is None or isinstance(number, bool):
+            continue
+        number = str(number).strip()
+        if not number or len(number) > 16 or number in seen:
+            continue
+        capacity = raw.get('capacity')
+        if capacity is None or isinstance(capacity, bool):
+            continue
+        try:
+            if isinstance(capacity, float) and not capacity.is_integer():
+                continue
+            capacity = int(capacity)
+        except (TypeError, ValueError):
+            continue
+        if not 0 < capacity <= 1000:
+            continue
+        seen.add(number)
+        tables.append({'number': number, 'capacity': capacity})
+    return tables
+
+
 @app.get('/api/site/points/{point_id}/tables')
 async def booking_tables(point_id: UUID):
     if not INTERNAL_TOKEN:
@@ -128,11 +158,14 @@ async def booking_tables(point_id: UUID):
                                     params={'from_unix_ms': now, 'to_unix_ms': now + 7200000, 'guest_count': 0}, headers=headers)
             if live.status_code != 200:
                 raise HTTPException(503, 'Ресторан не в сети или столы недоступны')
-            tables = [{'number': str(t['table_number']), 'capacity': int(t['capacity'])} for t in live.json()['tables']]
+            tables = parse_tables(live.json())
             response = await client.put(f'{BOOKING_URL}/internal/v1/points/{point_id}/tables', headers=headers, json={'tables': tables})
             if response.status_code != 200:
                 raise HTTPException(503, 'Не удалось синхронизировать столы')
-            return [{'table_number': t['number'], 'capacity': t['capacity']} for t in tables]
+            synced = response.json()['tables']
+            if not isinstance(synced, list):
+                raise TypeError('Invalid synced tables payload')
+            return [{'table_number': str(t['table_number']), 'capacity': int(t['capacity'])} for t in synced]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(503, 'Сервис бронирования временно недоступен')
 
