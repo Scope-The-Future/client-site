@@ -1,4 +1,5 @@
 import os
+import asyncio
 from uuid import UUID
 
 import httpx
@@ -9,6 +10,7 @@ app = FastAPI(title='Client site API')
 MENU_URL = os.getenv('MENU_SERVICE_URL', 'http://restaurant-menu-service:8000').rstrip('/')
 IDENTITY_URL = os.getenv('IDENTITY_SERVICE_URL', 'http://identity-service:8000').rstrip('/')
 ORDER_URL = os.getenv('ORDER_SERVICE_URL', 'http://order-service:8000').rstrip('/')
+GATEWAY_URL = os.getenv('GATEWAY_URL', 'http://gateway-ws:8080').rstrip('/')
 INTERNAL_TOKEN = os.getenv('GATEWAY_INTERNAL_TOKEN', '')
 
 
@@ -34,16 +36,37 @@ def health():
 async def points():
     if not INTERNAL_TOKEN:
         raise HTTPException(503, 'Не настроен GATEWAY_INTERNAL_TOKEN')
-    return await request_service('GET', f'{MENU_URL}/api/v1/points',
-                                 headers={'X-Internal-Token': INTERNAL_TOKEN})
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(f'{GATEWAY_URL}/internal/connections', headers={'X-Internal-Token': INTERNAL_TOKEN})
+            response.raise_for_status()
+            ids = [str(UUID(value)) for value in response.json()['points']]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise HTTPException(503, 'Не удалось получить список ресторанов')
+    return {'points': [{'id': value} for value in ids]}
 
 
 @app.get('/api/site/menu')
 async def menu(point_id: UUID):
     if not INTERNAL_TOKEN:
         raise HTTPException(503, 'Не настроен GATEWAY_INTERNAL_TOKEN')
-    return await request_service('GET', f'{MENU_URL}/api/v1/points/{point_id}/menu',
-                                 headers={'X-Internal-Token': INTERNAL_TOKEN})
+    headers = {'X-Internal-Token': INTERNAL_TOKEN}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            live = await client.get(f'{GATEWAY_URL}/internal/v1/points/{point_id}/menu', headers=headers)
+            if live.status_code != 200:
+                return JSONResponse(status_code=live.status_code, content={'detail': 'Меню ресторана временно недоступно'})
+            version = int(live.json()['menu']['version'])
+            for attempt in range(20):
+                snapshot = await client.get(f'{MENU_URL}/api/v1/points/{point_id}/menu', headers=headers)
+                if snapshot.status_code == 200 and int(snapshot.json()['version']) >= version:
+                    return JSONResponse(content=snapshot.json())
+                if snapshot.status_code not in (200, 404):
+                    break
+                await asyncio.sleep(0.2)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        pass
+    raise HTTPException(503, 'Меню ресторана временно недоступно')
 
 
 @app.api_route('/api/site/orders', methods=['GET', 'POST'])
